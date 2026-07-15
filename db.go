@@ -2,24 +2,34 @@ package main
 
 import (
 	"context"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"database/sql"
 	"log"
 	"os"
+	"time"
+
+	_ "github.com/lib/pq"
 )
 
-func mustConnect() *pgxpool.Pool {
+func mustConnect() *sql.DB {
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
-		url = "postgres://taskuser:taskpass@localhost:5433/tasks"
+		url = "postgres://taskuser:taskpass@localhost:5433/tasks?sslmode=disable"
 	}
 
-	pool, err := pgxpool.New(context.Background(), url)
+	db, err := sql.Open("postgres", url)
 	if err != nil {
 		log.Fatalf("connect: %v", err)
 	}
-	if err := pool.Ping(context.Background()); err != nil {
+
+	db.SetMaxOpenConns(25)
+	db.SetMaxIdleConns(25)
+	db.SetConnMaxLifetime(5 * time.Minute)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := db.PingContext(ctx); err != nil {
 		log.Fatalf("ping: %v", err)
 	}
 	log.Println("connected to postgres")
-	return pool
+	return db
 }
