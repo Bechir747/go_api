@@ -11,10 +11,10 @@ import (
 func main() {
 	_ = godotenv.Load()
 
-	pool := mustConnect()
-	defer pool.Close()
+	db := mustConnect()
+	defer db.Close()
 
-	repo := NewRepo(pool)
+	repo := NewRepo(db)
 	handler := NewHandler(repo)
 
 	port := os.Getenv("PORT")

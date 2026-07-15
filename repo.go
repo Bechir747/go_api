@@ -2,32 +2,35 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 var errNotFound = errors.New("task not found")
 
 type Repo struct {
-	pool *pgxpool.Pool
+	db *sql.DB
 }
 
-func NewRepo(pool *pgxpool.Pool) *Repo {
-	return &Repo{pool: pool}
+func NewRepo(db *sql.DB) *Repo {
+	return &Repo{db: db}
 }
 
 const taskColumns = `id, title, done, created_at`
 
-func scanTask(row pgx.Row) (Task, error) {
+// rowScanner is satisfied by both *sql.Row and *sql.Rows.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanTask(row rowScanner) (Task, error) {
 	var t Task
 	err := row.Scan(&t.ID, &t.Title, &t.Done, &t.CreatedAt)
 	return t, err
 }
 
 func (r *Repo) List(ctx context.Context) ([]Task, error) {
-	rows, err := r.pool.Query(ctx, `SELECT `+taskColumns+` FROM tasks ORDER BY id`)
+	rows, err := r.db.QueryContext(ctx, `SELECT `+taskColumns+` FROM tasks ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -45,35 +48,39 @@ func (r *Repo) List(ctx context.Context) ([]Task, error) {
 }
 
 func (r *Repo) Get(ctx context.Context, id int) (Task, error) {
-	t, err := scanTask(r.pool.QueryRow(ctx,
+	t, err := scanTask(r.db.QueryRowContext(ctx,
 		`SELECT `+taskColumns+` FROM tasks WHERE id = $1`, id))
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return Task{}, errNotFound
 	}
 	return t, err
 }
 
 func (r *Repo) Add(ctx context.Context, title string) (Task, error) {
-	return scanTask(r.pool.QueryRow(ctx,
+	return scanTask(r.db.QueryRowContext(ctx,
 		`INSERT INTO tasks (title) VALUES ($1) RETURNING `+taskColumns, title))
 }
 
 func (r *Repo) Update(ctx context.Context, id int, title string, done bool) (Task, error) {
-	t, err := scanTask(r.pool.QueryRow(ctx,
+	t, err := scanTask(r.db.QueryRowContext(ctx,
 		`UPDATE tasks SET title = $1, done = $2 WHERE id = $3 RETURNING `+taskColumns,
 		title, done, id))
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return Task{}, errNotFound
 	}
 	return t, err
 }
 
 func (r *Repo) Delete(ctx context.Context, id int) error {
-	tag, err := r.pool.Exec(ctx, `DELETE FROM tasks WHERE id = $1`, id)
+	res, err := r.db.ExecContext(ctx, `DELETE FROM tasks WHERE id = $1`, id)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
 		return errNotFound
 	}
 	return nil
